@@ -1002,6 +1002,7 @@ with tab_quiz:
 
                             questions = generate_mcqs(
                                 st.session_state.vector_store,
+                                st.session_state.bm25_retriever,
                                 topic,
                                 number_of_questions
                             )
