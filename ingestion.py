@@ -6,55 +6,116 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
-# Load one PDF or TXT file
-def load_document(file_path):
+def _read_text_file(file_path):
+    """Read a text file, falling back to lossy UTF-8 decoding."""
+    try:
+        return file_path.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        return file_path.read_text(
+            encoding="utf-8", errors="replace"
+        ).strip()
+
+
+# Extract a single PDF or TXT file with per-file status.
+#
+# Returns a dict:
+#   name            - file name
+#   status          - "ok" | "empty" | "no_text" | "unsupported" | "error"
+#   documents       - list of langchain Document objects
+#   pages_total     - number of pages (1 for txt, 0 for unreadable)
+#   pages_extracted - pages that produced text
+#   skipped_pages   - 1-based page numbers with no extractable text
+#   error           - exception for status "error"/"unsupported", else None
+def extract_file(file_path):
     file_path = Path(file_path)
-    documents = []
 
-    if file_path.suffix.lower() == ".pdf":
+    result = {
+        "name": file_path.name,
+        "status": "ok",
+        "documents": [],
+        "pages_total": 0,
+        "pages_extracted": 0,
+        "skipped_pages": [],
+        "error": None,
+    }
 
-        with pymupdf.open(file_path) as pdf:
+    suffix = file_path.suffix.lower()
 
-            for page_number, page in enumerate(pdf):
+    if suffix not in (".pdf", ".txt"):
+        result["status"] = "unsupported"
+        result["error"] = ValueError("Unsupported file format")
+        return result
 
-                text = page.get_text("text").strip()
+    try:
+        if suffix == ".pdf":
 
-                if not text:
-                    print(
-                        f"Skipping scanned/empty page: "
-                        f"{file_path.name}, page {page_number + 1}"
+            with pymupdf.open(file_path) as pdf:
+
+                result["pages_total"] = pdf.page_count
+
+                for page_number, page in enumerate(pdf):
+
+                    text = page.get_text("text").strip()
+
+                    if not text:
+                        result["skipped_pages"].append(page_number + 1)
+                        continue
+
+                    result["documents"].append(
+                        Document(
+                            page_content=text,
+                            metadata={
+                                "source": file_path.name,
+                                "page": page_number + 1
+                            }
+                        )
                     )
-                    continue
+                    result["pages_extracted"] += 1
 
-                documents.append(
+        else:
+
+            result["pages_total"] = 1
+            text = _read_text_file(file_path)
+
+            if text:
+                result["documents"].append(
                     Document(
                         page_content=text,
                         metadata={
                             "source": file_path.name,
-                            "page": page_number + 1
+                            "page": 1
                         }
                     )
                 )
+                result["pages_extracted"] = 1
 
-    elif file_path.suffix.lower() == ".txt":
+    except Exception as exc:
+        result["status"] = "error"
+        result["error"] = exc
+        result["documents"] = []
+        result["pages_extracted"] = 0
+        return result
 
-        text = file_path.read_text(encoding="utf-8").strip()
+    if result["pages_extracted"] == 0:
+        if suffix == ".pdf" and result["pages_total"] > 0:
+            result["status"] = "no_text"
+        else:
+            result["status"] = "empty"
 
-        if text:
-            documents.append(
-                Document(
-                    page_content=text,
-                    metadata={
-                        "source": file_path.name,
-                        "page": 1
-                    }
-                )
-            )
+    return result
 
-    else:
-        raise ValueError("Unsupported file format")
 
-    return documents
+# Load one PDF or TXT file
+def load_document(file_path):
+    result = extract_file(file_path)
+
+    if result["status"] == "unsupported":
+        raise result["error"]
+
+    if result["status"] == "error":
+        raise result["error"]
+
+    return result["documents"]
 
 
 # Load all supported files from a folder

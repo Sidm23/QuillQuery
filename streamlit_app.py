@@ -6,7 +6,7 @@ import altair as alt
 from pathlib import Path
 
 from app import create_vector_store, answer_question, generate_mcqs
-from ingestion import load_document
+from ingestion import extract_file
 
 from database import (
     initialize_database,
@@ -50,6 +50,69 @@ defaults = {
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
+
+
+# ==================================================
+# 2b. INGESTION FEEDBACK
+# ==================================================
+
+def _render_processing_report(file_results, total_chunks=None):
+    """Render a concise per-file extraction report in the sidebar."""
+
+    extracted_pages = sum(
+        result["pages_extracted"] for result in file_results
+    )
+
+    summary = (
+        f"**📋 Extraction report** — "
+        f"{extracted_pages} page(s) extracted"
+    )
+    if total_chunks is not None:
+        summary += f", {total_chunks} chunk(s) indexed"
+    st.markdown(summary)
+
+    lines = []
+
+    for result in file_results:
+
+        name = result["name"]
+        status = result["status"]
+        total = result["pages_total"]
+        got = result["pages_extracted"]
+
+        if status == "ok":
+            skipped = result.get("skipped_pages") or []
+            if skipped:
+                lines.append(
+                    f"⚠️ `{name}` — partially processed: "
+                    f"{got}/{total} pages "
+                    f"(no text on pages: "
+                    f"{', '.join(map(str, skipped))})"
+                )
+            else:
+                unit = "page" if got == 1 else "pages"
+                lines.append(
+                    f"✅ `{name}` — processed ({got} {unit})"
+                )
+
+        elif status == "no_text":
+            lines.append(
+                f"🖼️ `{name}` — {total} page(s) with no extractable "
+                f"text (scanned/image-only; OCR not supported)"
+            )
+
+        elif status == "empty":
+            lines.append(f"⬜ `{name}` — empty file, no text")
+
+        elif status == "unsupported":
+            lines.append(f"❌ `{name}` — unsupported file format")
+
+        else:
+            lines.append(
+                f"❌ `{name}` — failed: {result.get('error')}"
+            )
+
+    st.markdown("\n\n".join(lines))
 
 
 # ==================================================
@@ -742,19 +805,45 @@ with st.sidebar:
                 temp_folder.mkdir(exist_ok=True)
 
                 documents = []
+                file_results = []
+
+                for file in uploaded_files:
+
+                    file_path = temp_folder / file.name
+
+                    try:
+                        file_path.write_bytes(file.getvalue())
+                        result = extract_file(file_path)
+
+                    except Exception as exc:
+                        result = {
+                            "name": file.name,
+                            "status": "error",
+                            "documents": [],
+                            "pages_total": 0,
+                            "pages_extracted": 0,
+                            "skipped_pages": [],
+                            "error": exc
+                        }
+
+                    finally:
+                        try:
+                            file_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+
+                    documents.extend(result["documents"])
+                    file_results.append(result)
 
                 try:
 
-                    for file in uploaded_files:
-
-                        file_path = temp_folder / file.name
-                        file_path.write_bytes(file.getvalue())
-
-                        documents.extend(load_document(file_path))
-
                     if not documents:
 
-                        st.error("No readable text found.")
+                        st.error(
+                            "No readable text found in the uploaded files."
+                        )
+
+                        _render_processing_report(file_results)
 
                     else:
 
@@ -769,7 +858,9 @@ with st.sidebar:
                         st.session_state.messages = []
 
                         st.session_state.uploaded_files = [
-                            file.name for file in uploaded_files
+                            result["name"]
+                            for result in file_results
+                            if result["documents"]
                         ]
 
                         st.session_state.quiz_questions = []
@@ -780,6 +871,10 @@ with st.sidebar:
                             f"Successfully processed "
                             f"{len(documents)} pages into "
                             f"{total_chunks} chunks!"
+                        )
+
+                        _render_processing_report(
+                            file_results, total_chunks
                         )
 
                 except Exception as e:
