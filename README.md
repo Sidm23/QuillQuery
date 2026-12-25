@@ -158,9 +158,11 @@ Double-click **`run_windows.bat`**. It will:
 3. Create `.env` from `.env.example` and prompt you to paste your Groq API key.
 4. Launch the app in your browser.
 
-Requires Python 3.10+ from https://python.org (tick "Add python.exe to PATH" during install).
+Requires **Python 3.11 or newer** (the pinned PyTorch build requires it) from https://python.org — tick "Add python.exe to PATH" during install. Python 3.10 is not supported.
 
 ### macOS / Linux
+
+Requires **Python 3.11 or newer**.
 
 #### 1. Clone the repository
 

@@ -13,29 +13,51 @@ echo   QuillQuery - Windows launcher
 echo ============================================
 echo.
 
+REM --- 0. Find a Python 3.11+ interpreter (prefer 3.11) ---
+REM      The pinned PyTorch build requires Python >= 3.11.
+REM      Python 3.10 is explicitly rejected - never used silently.
+set "PY_CMD="
+call :find_py "py -3.11"
+call :find_py "py -3.12"
+call :find_py "py -3.13"
+call :find_py "py -3"
+call :find_py "python"
+
+if not defined PY_CMD (
+    echo.
+    echo ERROR: No compatible Python found.
+    echo.
+    echo   QuillQuery requires Python 3.11 or newer ^(3.10 is not supported^).
+    echo   Please install Python 3.11+ from https://www.python.org/downloads/
+    echo   and make sure "Add python.exe to PATH" is selected during setup.
+    echo   Then run this script again.
+    echo.
+    pause
+    exit /b 1
+)
+echo [0/6] Using Python launcher: %PY_CMD%
+call %PY_CMD% --version
+echo.
+
 REM --- 1. Create virtual environment ---
 if not exist "%VENV_PY%" (
-    echo [1/5] Creating virtual environment...
-    py -3 -m venv .venv 2>nul
-    if errorlevel 1 (
-        echo       'py' launcher not found, trying 'python'...
-        python -m venv .venv
-    )
+    echo [1/6] Creating virtual environment with %PY_CMD%...
+    call %PY_CMD% -m venv .venv
 )
 
 if not exist "%VENV_PY%" (
     echo.
     echo ERROR: Virtual environment creation failed.
     echo        .venv\Scripts\python.exe was not found.
-    echo        Install Python 3.10+ from https://python.org
+    echo        Install Python 3.11+ from https://python.org
     echo        and make sure "Add python.exe to PATH" was selected.
     pause
     exit /b 1
 )
-echo [1/5] Virtual environment OK: %VENV_PY%
+echo [1/6] Virtual environment OK: %VENV_PY%
 
 REM --- 2. Upgrade pip ---
-echo [2/5] Upgrading pip inside .venv...
+echo [2/6] Upgrading pip inside .venv...
 "%VENV_PY%" -m pip install --upgrade pip
 if errorlevel 1 (
     echo.
@@ -45,7 +67,7 @@ if errorlevel 1 (
 )
 
 REM --- 3. Install dependencies ---
-echo [3/5] Installing dependencies from requirements.txt...
+echo [3/6] Installing dependencies from requirements.txt...
 echo       (first run downloads several hundred MB - please wait)
 "%VENV_PY%" -m pip install -r requirements.txt
 if errorlevel 1 (
@@ -56,7 +78,7 @@ if errorlevel 1 (
 )
 
 REM --- 4. Configure API key ---
-echo [4/5] Checking API key configuration...
+echo [4/6] Checking API key configuration...
 if not exist .env (
     copy .env.example .env >nul
 )
@@ -75,7 +97,7 @@ if not errorlevel 1 (
 echo.
 
 REM --- 5. Diagnostics + launch ---
-echo [5/5] Diagnostics...
+echo [5/6] Diagnostics...
 "%VENV_PY%" -c "import sys; print('Python executable:', sys.executable); exit(0 if '.venv' in sys.executable.replace('/','\\') else 1)"
 if errorlevel 1 (
     echo.
@@ -101,3 +123,15 @@ echo.
 "%VENV_PY%" -m streamlit run streamlit_app.py
 
 pause
+exit /b 0
+
+REM ============================================================
+REM Subroutine: test whether a candidate Python command exists
+REM and is version 3.11 or newer. %~1 may contain arguments
+REM (e.g. "py -3.11"). Sets PY_CMD on first match.
+REM ============================================================
+:find_py
+if defined PY_CMD exit /b 0
+%~1 -c "import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)" >nul 2>&1
+if not errorlevel 1 set "PY_CMD=%~1"
+exit /b 0
