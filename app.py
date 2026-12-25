@@ -1,3 +1,11 @@
+import os
+
+# Force the PyTorch backend before any Hugging Face/Transformers import so
+# environments with TensorFlow installed do not trigger the unsupported
+# "Keras 3" backend (fixes Windows startup failure).
+os.environ.setdefault("USE_TF", "0")
+os.environ.setdefault("USE_TORCH", "1")
+
 import json
 import re
 import time
@@ -32,6 +40,247 @@ llm = ChatGroq(
 # GENERIC QUERY UNDERSTANDING
 # --------------------------------------------------
 
+_NUMBER_WORDS = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven",
+    "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+    "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+]
+_TEEN_ORDINALS = [w + "th" if not w.endswith("e") else w + "th"
+                  for w in _NUMBER_WORDS[1:]]
+# explicit irregulars
+_TEEN_ORDINALS[0] = "first"
+_TEEN_ORDINALS[1] = "second"
+_TEEN_ORDINALS[2] = "third"
+_TEEN_ORDINALS[4] = "fifth"
+_TEEN_ORDINALS[7] = "eighth"
+_TEEN_ORDINALS[8] = "ninth"
+_TEEN_ORDINALS[11] = "twelfth"
+
+_TENS_WORDS = {
+    20: "twenty", 30: "thirty", 40: "forty", 50: "fifty",
+    60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety",
+}
+_TENS_ORDINALS = {
+    20: "twentieth", 30: "thirtieth", 40: "fortieth", 50: "fiftieth",
+    60: "sixtieth", 70: "seventieth", 80: "eightieth", 90: "ninetieth",
+}
+
+_WORD_TO_NUM = {
+    **{w: i for i, w in enumerate(_NUMBER_WORDS)},
+    **{w: i for i, w in enumerate(_TEEN_ORDINALS, start=1)},
+    **{w: n for n, w in _TENS_WORDS.items()},
+    **{w: n for n, w in _TENS_ORDINALS.items()},
+}
+_ORDINAL_BY_NUM = {
+    **{i: w for i, w in enumerate(_TEEN_ORDINALS, start=1)},
+    **_TENS_ORDINALS,
+}
+_NUM_TO_WORD = {
+    **{i: w for i, w in enumerate(_NUMBER_WORDS)},
+    **{n: w for n, w in _TENS_WORDS.items()},
+}
+
+_ROMAN_PAIRS = [
+    (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
+    (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+    (5, "V"), (4, "IV"), (1, "I"),
+]
+_ROMAN_VALUES = {
+    "I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000,
+}
+
+
+def _to_roman(number):
+    result = []
+    for value, numeral in _ROMAN_PAIRS:
+        while number >= value:
+            result.append(numeral)
+            number -= value
+    return "".join(result)
+
+
+def _from_roman(token):
+    total = 0
+    previous = 0
+    for char in reversed(token.upper()):
+        value = _ROMAN_VALUES.get(char)
+        if value is None:
+            return None
+        if value < previous:
+            total -= value
+        else:
+            total += value
+            previous = value
+    return total if 0 < total <= 200 else None
+
+
+def _num_surface_forms(number):
+    """All common written forms of a small integer."""
+    forms = {str(number)}
+    word = _NUM_TO_WORD.get(number)
+    if word:
+        forms.add(word)
+    ordinal = _ORDINAL_BY_NUM.get(number)
+    if ordinal:
+        forms.add(ordinal)
+    forms.add(_to_roman(number))
+    return {f for f in forms if f}
+
+
+_ORDINAL_PATTERN = r"\b\d{1,3}(?:st|nd|rd|th)\b"
+_CARDINAL_PATTERN = r"\b\d{1,3}\b"
+_ROMAN_PATTERN = r"\b[IVXLC]{2,7}\b"
+
+
+def _numeral_form_groups(query):
+    """Groups of equivalent written forms for each numeral in a query.
+
+    e.g. "6th" -> {"6th", "6", "six", "sixth", "vi"}. Used to rerank
+    retrieved chunks by whether they literally contain any equivalent
+    form of a queried quantity.
+    """
+    groups = []
+
+    word_pattern = re.compile(
+        r"\b(?:" + "|".join(
+            sorted(_WORD_TO_NUM, key=len, reverse=True)
+        ) + r")\b",
+        re.IGNORECASE,
+    )
+    matchers = [
+        (re.compile(_ORDINAL_PATTERN, re.IGNORECASE),
+         lambda m: int(m.group(0)[:-2])),
+        (re.compile(_CARDINAL_PATTERN, re.IGNORECASE),
+         lambda m: int(m.group(0))),
+        (re.compile(_ROMAN_PATTERN),
+         lambda m: _from_roman(m.group(0))),
+        (word_pattern,
+         lambda m: _WORD_TO_NUM[m.group(0).lower()]),
+    ]
+
+    seen_spans = set()
+    for pattern, to_number in matchers:
+        for match in pattern.finditer(query):
+            span = match.span()
+            if span in seen_spans:
+                continue
+            number = to_number(match)
+            if number is None:
+                continue
+            seen_spans.add(span)
+            forms = {f.lower() for f in _num_surface_forms(number)}
+            forms.add(match.group(0).lower())
+            if len(forms) > 1:
+                groups.append(forms)
+
+    return groups
+
+
+def _rerank_salient_groups(docs, groups):
+    """Float chunks containing equivalent forms of queried numerals.
+
+    Stable sort: chunks matching more numeral groups rank first while
+    preserving reciprocal-rank order within each group count.
+    """
+    if not groups:
+        return docs
+
+    def score(doc):
+        tokens = set(
+            re.findall(r"[a-z0-9]+", doc.page_content.lower())
+        )
+        total = 0.0
+        for group in groups:
+            weights = [
+                0.25 if form.isdigit() else 1.0
+                for form in group
+                if form in tokens
+            ]
+            if weights:
+                total += max(weights)
+        return total
+
+    return sorted(docs, key=score, reverse=True)
+
+
+def _numeral_variants(query):
+    """Expand ordinals/cardinals/number-words/Roman numerals into each other.
+
+    Documents variously write the same quantity as "6th", "sixth",
+    "VI", or "6". Each detected numeral produces query variants with
+    every equivalent surface form substituted in place, plus a
+    word-order variant for patterns like "6th semester" ->
+    "semester VI".
+    """
+    variants = []
+    period_words = (
+        "semester", "sem", "term", "year", "class", "standard",
+        "grade", "level", "quarter", "phase", "stage", "week",
+    )
+    period_pattern = re.compile(
+        r"\s+(" + "|".join(period_words) + r")\b", re.IGNORECASE
+    )
+
+    def add_replacements(pattern, forms_for_match):
+        for match in re.finditer(pattern, query, flags=re.IGNORECASE):
+            surface = match.group(0)
+            for form in forms_for_match(match):
+                if not form or form.lower() == surface.lower():
+                    continue
+                variant = (
+                    query[: match.start()] + form + query[match.end():]
+                )
+                variants.append(variant)
+
+                # "6th semester" -> "semester VI"
+                period_match = period_pattern.match(
+                    query, match.end()
+                )
+                if period_match:
+                    swapped = (
+                        query[: match.start()].rstrip()
+                        + " "
+                        + period_match.group(1)
+                        + " "
+                        + form
+                        + query[period_match.end():]
+                    )
+                    variants.append(swapped)
+
+    # "6th", "3rd", "21st" ...
+    add_replacements(
+        r"\b\d{1,3}(?:st|nd|rd|th)\b",
+        lambda m: _num_surface_forms(int(m.group(0)[:-2])),
+    )
+    # standalone cardinals "6", "42"
+    add_replacements(
+        r"\b\d{1,3}\b",
+        lambda m: _num_surface_forms(int(m.group(0))),
+    )
+    # Roman numerals "VI", "IV", "III" (2+ chars to avoid noise)
+    add_replacements(
+        r"\b[IVXLC]{2,7}\b",
+        lambda m: (
+            form
+            for n in [_from_roman(m.group(0))]
+            if n is not None
+            for form in _num_surface_forms(n)
+        ),
+    )
+    # number/ordinal words "sixth", "twenty", "first"
+    word_pattern = (
+        r"\b(?:" + "|".join(
+            sorted(_WORD_TO_NUM, key=len, reverse=True)
+        ) + r")\b"
+    )
+    add_replacements(
+        word_pattern,
+        lambda m: _num_surface_forms(_WORD_TO_NUM[m.group(0).lower()]),
+    )
+
+    return variants
+
+
 def extract_identifiers(query):
     """Extract code-like identifiers without assuming a specific document domain."""
     matches = re.findall(
@@ -49,7 +298,19 @@ def expand_query(query):
         spaced = re.sub(r"(\D+)(\d+)([A-Z]{0,3})$", r"\1 \2\3", identifier)
         variants.extend([identifier, spaced, f"{identifier} {query}"])
 
-    return list(OrderedDict.fromkeys(item for item in variants if item))
+    variants.extend(_numeral_variants(query))
+
+    # Naive singular variant: "subjects" -> "subject" helps exact-match
+    # column headers and singular phrasing in structured documents.
+    singular = re.sub(
+        r"\b([a-zA-Z]{4,})(?<!s)s\b", r"\1", query
+    )
+    if singular != query:
+        variants.append(singular)
+
+    return list(
+        OrderedDict.fromkeys(item for item in variants if item)
+    )[:24]
 
 
 # --------------------------------------------------
@@ -64,7 +325,7 @@ def create_vector_store(documents):
 
     vector_store = FAISS.from_documents(chunks, embeddings)
     bm25_retriever = BM25Retriever.from_documents(chunks)
-    bm25_retriever.k = 6
+    bm25_retriever.k = 16
 
     return vector_store, bm25_retriever, len(chunks)
 
@@ -82,12 +343,32 @@ def _document_key(doc):
     )
 
 
-def _retrieve_hybrid(vector_store, bm25_retriever, query, k=6):
-    """Merge semantic and keyword results using reciprocal-rank fusion."""
+def _doc_brief(doc, chars=160):
+    metadata = doc.metadata or {}
+    preview = " ".join(doc.page_content.split())[:chars]
+    return {
+        "source": metadata.get("source", "Unknown"),
+        "page": metadata.get("page", "Unknown"),
+        "preview": preview,
+    }
+
+
+def _retrieve_hybrid(vector_store, bm25_retriever, query, k=16, trace=None):
+    """Merge semantic and keyword results using reciprocal-rank fusion.
+
+    When ``trace`` is a dict it is populated with per-stage retrieval
+    details for diagnostics (expanded queries, per-variant results,
+    fused ranking).
+    """
     scores = {}
     documents_by_key = {}
+    search_queries = expand_query(query)
 
-    for search_query in expand_query(query):
+    if trace is not None:
+        trace["expanded_queries"] = search_queries
+        trace["per_query"] = {}
+
+    for search_query in search_queries:
         try:
             semantic_docs = vector_store.similarity_search(search_query, k=k)
         except Exception:
@@ -98,6 +379,12 @@ def _retrieve_hybrid(vector_store, bm25_retriever, query, k=6):
         except Exception:
             keyword_docs = []
 
+        if trace is not None:
+            trace["per_query"][search_query] = {
+                "semantic": [_doc_brief(d) for d in semantic_docs],
+                "keyword": [_doc_brief(d) for d in keyword_docs],
+            }
+
         # Reciprocal-rank fusion balances semantic and exact-keyword matches.
         for ranked_docs in (semantic_docs, keyword_docs):
             for rank, doc in enumerate(ranked_docs, start=1):
@@ -106,7 +393,15 @@ def _retrieve_hybrid(vector_store, bm25_retriever, query, k=6):
                 scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)
 
     ranked_keys = sorted(scores, key=scores.get, reverse=True)
-    return [documents_by_key[key] for key in ranked_keys]
+    fused = [(documents_by_key[key], scores[key]) for key in ranked_keys]
+
+    if trace is not None:
+        trace["fused"] = [
+            {**_doc_brief(doc), "rrf": round(score, 5)}
+            for doc, score in fused
+        ]
+
+    return [doc for doc, _ in fused]
 
 
 def _rerank_identifier_matches(docs, identifiers):
@@ -228,11 +523,24 @@ def _evidence_matches(evidence, doc):
 # DOCUMENT QUESTION ANSWERING
 # --------------------------------------------------
 
-def answer_question(vector_store, bm25_retriever, query):
+def answer_question(vector_store, bm25_retriever, query,
+                    return_trace=False):
     identifiers = extract_identifiers(query)
-    results = _retrieve_hybrid(vector_store, bm25_retriever, query)
+    trace = {} if return_trace else None
+    results = _retrieve_hybrid(
+        vector_store, bm25_retriever, query, trace=trace
+    )
     results = _rerank_identifier_matches(results, identifiers)
+    results = _rerank_salient_groups(
+        results, _numeral_form_groups(query)
+    )
     results = results[:10]
+
+    if trace is not None:
+        trace["identifiers"] = identifiers
+        trace["final_chunks"] = [
+            _doc_brief(doc) for doc in results
+        ]
 
     print("\n===== HYBRID RETRIEVAL RESULTS =====")
     for index, doc in enumerate(results, start=1):
@@ -244,9 +552,17 @@ def answer_question(vector_store, bm25_retriever, query):
         print(doc.page_content[:1200])
 
     if not results:
-        return "The provided documents do not contain this information.", []
+        answer = "The provided documents do not contain this information."
+        if return_trace:
+            trace["context_chars"] = 0
+            trace["answer"] = answer
+            return answer, [], trace
+        return answer, []
 
-    context = _format_context(results)
+    context = _format_context(results, max_chars=16000)
+
+    if trace is not None:
+        trace["context_chars"] = len(context)
 
     prompt = f"""
 You are QuillQuery, an AI-powered document intelligence assistant.
@@ -279,6 +595,9 @@ TABLE AND STRUCTURED-DATA RULES:
 
 FORMATTING:
 - Use a concise table for tabular questions and bullets for explanatory questions.
+- For "how many" or "list" questions, enumerate the relevant items from the
+  context first, then give the count or list. Count only items that
+  genuinely belong to the asked-about group.
 - Include source citations beside the relevant answer or at the end.
 - Do not include unsupported details.
 
@@ -294,7 +613,12 @@ USER QUESTION:
 ANSWER:
 """
 
-    response = llm.invoke(prompt)
+    response = llm.invoke(
+        prompt,
+        max_tokens=8192,
+        reasoning_effort="low",
+    )
+    answer = response.content
 
     sources = []
     seen_sources = set()
@@ -308,7 +632,12 @@ ANSWER:
             seen_sources.add(source)
             sources.append(source)
 
-    return response.content, sources
+    if return_trace:
+        trace["answer"] = answer
+        trace["sources"] = sources
+        return answer, sources, trace
+
+    return answer, sources
 
 
 # --------------------------------------------------

@@ -1,0 +1,27 @@
+Introduction to Machine Learning
+
+Machine learning is a subset of artificial intelligence that enables computers to learn patterns from data without being explicitly programmed.
+
+Supervised learning uses labelled training data to predict outcomes. Common algorithms include linear regression, decision trees, and support vector machines.
+
+Unsupervised learning finds hidden structure in unlabelled data. Clustering algorithms such as K-means group similar data points together.
+
+Deep learning uses multi-layer neural networks and is particularly effective for image, speech, and text processing tasks.
+
+Neural Networks and Training
+
+A neural network consists of layers of interconnected neurons. Each neuron applies a weighted sum followed by a non-linear activation function.
+
+Backpropagation computes gradients of the loss function with respect to each weight by applying the chain rule through the network layers.
+
+Gradient descent updates weights iteratively to minimise the loss. The learning rate controls the size of each update step.
+
+Overfitting occurs when a model memorises training data and performs poorly on unseen data. Regularisation techniques such as dropout and weight decay help prevent it.
+
+Evaluation and Deployment
+
+Model performance is commonly measured using accuracy, precision, recall, and F1-score on a held-out test set.
+
+Cross-validation splits data into multiple folds to obtain a more reliable estimate of generalisation performance.
+
+Once trained, models are typically deployed behind an API so applications can request predictions in real time.

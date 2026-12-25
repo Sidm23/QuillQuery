@@ -115,6 +115,50 @@ def _render_processing_report(file_results, total_chunks=None):
     st.markdown("\n\n".join(lines))
 
 
+def _render_diagnostics(trace):
+    """Collapsed retrieval trace for the last answered question."""
+    if not trace:
+        return
+
+    with st.expander("🔍 Retrieval diagnostics"):
+
+        st.caption(
+            f"Context sent to LLM: {trace.get('context_chars', 0)} chars"
+        )
+
+        queries = trace.get("expanded_queries") or []
+        st.markdown(
+            f"**Query variants ({len(queries)}):** "
+            + " · ".join(f"`{q}`" for q in queries[:8])
+            + (" …" if len(queries) > 8 else "")
+        )
+
+        identifiers = trace.get("identifiers") or []
+        if identifiers:
+            st.markdown(
+                "**Identifiers detected:** "
+                + ", ".join(f"`{i}`" for i in identifiers)
+            )
+
+        fused = trace.get("fused") or []
+        if fused:
+            rows = [
+                {
+                    "#": i + 1,
+                    "Source": item["source"],
+                    "Page": item["page"],
+                    "RRF": item["rrf"],
+                    "Preview": item["preview"][:110],
+                }
+                for i, item in enumerate(fused[:10])
+            ]
+            st.dataframe(
+                pd.DataFrame(rows),
+                hide_index=True,
+                width="stretch"
+            )
+
+
 # ==================================================
 # 3. THEME COLORS — DARK ONLY
 # ==================================================
@@ -1016,11 +1060,21 @@ with tab_chat:
 
                     try:
 
-                        answer, sources = answer_question(
+                        (
+                            answer,
+                            sources,
+                            trace
+                        ) = answer_question(
                             st.session_state.vector_store,
                             st.session_state.bm25_retriever,
-                            query
+                            query,
+                            return_trace=True
                         )
+
+                        st.session_state.last_trace = {
+                            "query": query,
+                            "trace": trace
+                        }
 
                         st.markdown(answer)
 
@@ -1032,6 +1086,8 @@ with tab_chat:
                                     st.write(
                                         f"📄 **{source}** — Page {page}"
                                     )
+
+                        _render_diagnostics(trace)
 
                         st.session_state.messages.append({
                             "role": "assistant",

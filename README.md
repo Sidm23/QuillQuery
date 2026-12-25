@@ -2,22 +2,25 @@
 # 📚 QuillQuery
 ### Every document has an answer.
 
-QuillQuery is an AI-powered document intelligence platform that allows users to upload documents, ask natural-language questions, retrieve context-aware answers, and generate interactive quizzes from their study material.
+**Repository:** https://github.com/Sidm23/QuillQuery
 
-Built using Retrieval-Augmented Generation (RAG), hybrid search, local embeddings, and Large Language Models.
+QuillQuery is an AI-powered document question-answering application built on Retrieval-Augmented Generation (RAG). Users upload PDF and TXT documents, ask natural-language questions, and receive answers grounded in the uploaded content with source and page citations. The application also includes an MCQ quiz generator and learning analytics built on the same retrieval pipeline.
 
 ---
 
 ## 🚀 Features
 
-### 1. Document Intelligence
-- Upload PDF and TXT documents.
-- Extract text and divide it into manageable chunks.
-- Generate semantic embeddings locally.
-- Retrieve relevant information using FAISS and BM25.
-- Ask questions using natural language.
-- Generate answers grounded in uploaded documents.
-- Display source documents and page references.
+### 1. Document Question Answering (core)
+- Upload PDF and TXT documents through the Streamlit sidebar.
+- Extract text with PyMuPDF, including table-aware rendering of PDF tables.
+- Per-file processing report: fully processed, partially processed (with skipped pages), scanned/image-only, empty, and failed files are clearly distinguished.
+- Chunk documents and generate local Sentence-Transformer embeddings.
+- Retrieve relevant chunks with hybrid semantic (FAISS) + keyword (BM25) search and reciprocal-rank fusion.
+- Numeral-aware query expansion (e.g. "6th semester" also searches "Semester VI").
+- Ask questions in natural language and get answers grounded in the documents.
+- Answers include source filename and page citations.
+- The app abstains when the documents do not contain the answer.
+- Optional collapsed "Retrieval diagnostics" panel shows query variants and ranked chunks per answer.
 
 ### 2. AI-Powered Quiz Generator
 - Generate multiple-choice questions from uploaded documents.
@@ -122,80 +125,91 @@ Built using Retrieval-Augmented Generation (RAG), hybrid search, local embedding
 ```text
 document-rag/
 │
-├── documents/              # Sample documents
-├── temp_documents/         # Uploaded documents
+├── documents/              # User documents (gitignored)
+├── sample_documents/       # Demo PDF + TXT for trying the app
+├── temp_documents/         # Upload staging (auto-cleaned, gitignored)
 │
-├── app.py                  # RAG backend and MCQ generation
-├── ingestion.py            # Document loading and chunking
-├── streamlit_app.py        # Streamlit application
-├── database.py             # SQLite database operations
+├── app.py                  # RAG backend: retrieval, query expansion, QA, MCQ generation
+├── ingestion.py            # Document extraction and chunking
+├── streamlit_app.py        # Streamlit application (Ask / Quiz / Analytics tabs)
+├── database.py             # SQLite quiz-history operations
 │
-├── .env                    # API credentials
+├── .env                    # API credentials (never commit)
+├── .env.example            # Environment variable template
+├── run_windows.bat         # One-click Windows launcher
 ├── .gitignore
 ├── requirements.txt
 ├── README.md
+├── TEST_RESULTS.md         # Validation results
 │
-└── quillquery.db           # Local quiz history database
+└── quillquery.db           # Local quiz history database (auto-created)
 ```
 
 ---
 
 ## ⚙️ Installation and Setup
 
-### 1. Clone the repository
+### Windows (easiest)
+
+Double-click **`run_windows.bat`**. It will:
+
+1. Create a `.venv` virtual environment.
+2. Install all dependencies from `requirements.txt`.
+3. Create `.env` from `.env.example` and prompt you to paste your Groq API key.
+4. Launch the app in your browser.
+
+Requires Python 3.10+ from https://python.org (tick "Add python.exe to PATH" during install).
+
+### macOS / Linux
+
+#### 1. Clone the repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
-cd document-rag
+git clone https://github.com/Sidm23/QuillQuery.git
+cd QuillQuery
 ```
 
-### 2. Create a virtual environment
+#### 2. Create and activate a virtual environment
 
 ```bash
 python3 -m venv .venv
-```
-
-### 3. Activate the environment
-
-**macOS / Linux**
-
-```bash
 source .venv/bin/activate
 ```
 
-**Windows**
-
-```bash
-.venv\Scripts\activate
-```
-
-### 4. Install dependencies
+#### 3. Install dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 5. Configure environment variables
+#### 4. Configure the Groq API key
 
-Create a `.env` file in the project root:
-
-```env
-GROQ_API_KEY=your_groq_api_key
+```bash
+cp .env.example .env
+# edit .env and set GROQ_API_KEY=your_key
 ```
 
-Obtain an API key from:
+Obtain a free API key from https://console.groq.com/keys
 
-https://console.groq.com/
+Never commit your API keys to GitHub (`.env` is gitignored).
 
-Never commit your API keys to GitHub.
-
-### 6. Run the application
+#### 5. Run the application
 
 ```bash
 streamlit run streamlit_app.py
 ```
 
-Open the local URL displayed in your terminal.
+Open the local URL displayed in your terminal (default http://localhost:8501).
+
+### Try it with the bundled samples
+
+`sample_documents/` contains a small readable PDF (`machine_learning_notes.pdf`) and a TXT file (`sample_notes.txt`) with identical content — useful for verifying PDF and TXT ingestion side by side.
+
+Example questions that work on the samples:
+
+- "What is backpropagation?"
+- "How is model performance measured?"
+- "What techniques help prevent overfitting?"
 
 ---
 
@@ -228,11 +242,11 @@ Quiz attempts are stored locally in SQLite and used to calculate performance met
 
 ## ⚠️ Current Limitations
 
-- Scanned and handwritten PDF OCR is not currently supported.
-- PDF extraction works with readable digital text.
-- Embedding generation runs locally and requires an initial model download.
-- LLM generation requires a valid Groq API key.
-- Quiz history is stored locally and is not synchronized across devices.
+- Scanned and handwritten PDF OCR is not currently supported (scanned PDFs are reported as such and skipped).
+- PDF extraction works with readable digital text; tables are rendered as pipe-delimited rows.
+- Embedding generation runs locally (all-MiniLM-L6-v2) and requires an initial one-time model download.
+- Question answering requires a valid Groq API key; the free tier has daily token limits.
+- Quiz history is stored locally in SQLite and is not synchronized across devices.
 - Source references indicate retrieved pages; they do not guarantee that every generated claim has been independently verified.
 
 ---

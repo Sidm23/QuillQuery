@@ -1,15 +1,20 @@
+# QuillQuery dependencies — lower bounds match the verified working set.
+# TensorFlow / Keras are intentionally NOT dependencies: embeddings run on
+# PyTorch (USE_TF=0 is set in app.py before Transformers imports).
 
-streamlit
-pymupdf
-python-dotenv
-pandas
+streamlit>=1.40
+altair>=5.0
+pymupdf>=1.24
+python-dotenv>=1.0
+pandas>=2.0
 
-langchain-core
-langchain-community
-langchain-text-splitters
-langchain-huggingface
-langchain-groq
+langchain-core>=0.3
+langchain-community>=0.3
+langchain-text-splitters>=0.3
+langchain-huggingface>=0.1
+langchain-groq>=0.2
 
-sentence-transformers
-faiss-cpu
-rank-bm25
+sentence-transformers>=3.0,<7
+transformers>=4.48,<6
+faiss-cpu>=1.8
+rank-bm25>=0.2

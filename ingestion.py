@@ -1,9 +1,120 @@
 
+import re
+
 import pymupdf
 
 from pathlib import Path
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+
+def _norm_cell(text):
+    return re.sub(r"\s+", " ", str(text)).strip() if text else ""
+
+
+def _render_table(page, table):
+    """Render a detected table as compact pipe-delimited rows.
+
+    Each cell's text is extracted with ``clip=`` on its own bounding
+    box so that words keep their original spacing (unlike
+    ``table.extract()``, which merges glyphs without spaces).
+    """
+    lines = []
+    try:
+        rows = table.rows
+    except Exception:
+        rows = []
+
+    for row in rows:
+        cells = []
+        for cell in getattr(row, "cells", []) or []:
+            if cell is None:
+                continue
+            try:
+                text = page.get_text(
+                    "text", clip=pymupdf.Rect(cell)
+                )
+            except Exception:
+                text = ""
+            norm = _norm_cell(text)
+            if norm:
+                cells.append(norm)
+        if cells:
+            lines.append(" | ".join(cells))
+
+    if not lines:
+        for row in table.extract():
+            cells = [
+                cell for cell in (_norm_cell(c) for c in row) if cell
+            ]
+            if cells:
+                lines.append(" | ".join(cells))
+
+    return "\n".join(lines)
+
+
+def _usable_table(table):
+    try:
+        return table.row_count >= 2 and table.col_count >= 2
+    except Exception:
+        return False
+
+
+def _page_content(page):
+    """Extract page text with tables rendered as structured rows.
+
+    Detected tables replace the raw text blocks inside their bounding
+    box with a pipe-delimited rendering, preserving reading order and
+    keeping headers attached to their rows. Falls back to plain text
+    extraction whenever table detection fails or finds nothing.
+    """
+    try:
+        tables = [
+            t for t in page.find_tables().tables if _usable_table(t)
+        ]
+    except Exception:
+        tables = []
+
+    if not tables:
+        return page.get_text("text").strip()
+
+    try:
+        rects = [pymupdf.Rect(t.bbox) for t in tables]
+        blocks = page.get_text("blocks")
+    except Exception:
+        return page.get_text("text").strip()
+
+    parts = []
+    emitted = set()
+
+    for block in sorted(blocks, key=lambda b: (b[1], b[0])):
+        x0, y0, x1, y1, text, _block_no, block_type = block
+        if block_type != 0 or not text or not text.strip():
+            continue
+
+        center = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        table_index = next(
+            (i for i, rect in enumerate(rects) if rect.contains(center)),
+            None,
+        )
+
+        if table_index is not None:
+            if table_index not in emitted:
+                rendered = _render_table(page, tables[table_index])
+                if rendered:
+                    parts.append(rendered)
+                emitted.add(table_index)
+            continue
+
+        parts.append(text.strip())
+
+    for index, table in enumerate(tables):
+        if index not in emitted:
+            rendered = _render_table(page, table)
+            if rendered:
+                parts.append(rendered)
+
+    return "\n".join(parts).strip()
 
 
 def _read_text_file(file_path):
@@ -55,7 +166,7 @@ def extract_file(file_path):
 
                 for page_number, page in enumerate(pdf):
 
-                    text = page.get_text("text").strip()
+                    text = _page_content(page).strip()
 
                     if not text:
                         result["skipped_pages"].append(page_number + 1)
