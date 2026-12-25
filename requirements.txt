@@ -1,6 +1,9 @@
-# QuillQuery dependencies — lower bounds match the verified working set.
-# TensorFlow / Keras are intentionally NOT dependencies: embeddings run on
-# PyTorch (USE_TF=0 is set in app.py before Transformers imports).
+# QuillQuery dependencies.
+# The sentence-transformers / transformers / torch trio is pinned to the
+# exact versions verified end-to-end. TensorFlow and tf-keras are
+# intentionally NOT dependencies: embeddings run on PyTorch, and USE_TF=0
+# is forced at the top of app.py and streamlit_app.py before any
+# Hugging Face import.
 
 streamlit>=1.40
 altair>=5.0
@@ -14,7 +17,8 @@ langchain-text-splitters>=0.3
 langchain-huggingface>=0.1
 langchain-groq>=0.2
 
-sentence-transformers>=3.0,<7
-transformers>=4.48,<6
+sentence-transformers==6.3.0
+transformers==5.27.1
+torch==2.16.0
 faiss-cpu>=1.8
 rank-bm25>=0.2

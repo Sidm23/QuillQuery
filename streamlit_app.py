@@ -1,4 +1,11 @@
 
+import os
+
+# Force the PyTorch backend before app.py (and therefore Transformers /
+# Sentence Transformers) is imported. Must run before `import app`.
+os.environ["USE_TF"] = "0"
+os.environ["USE_TORCH"] = "1"
+
 import streamlit as st
 import pandas as pd
 import altair as alt

@@ -3,8 +3,8 @@ import os
 # Force the PyTorch backend before any Hugging Face/Transformers import so
 # environments with TensorFlow installed do not trigger the unsupported
 # "Keras 3" backend (fixes Windows startup failure).
-os.environ.setdefault("USE_TF", "0")
-os.environ.setdefault("USE_TORCH", "1")
+os.environ["USE_TF"] = "0"
+os.environ["USE_TORCH"] = "1"
 
 import json
 import re
