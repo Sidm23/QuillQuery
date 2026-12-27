@@ -1,5 +1,6 @@
 
 import os
+import html
 
 # Force the PyTorch backend before app.py (and therefore Transformers /
 # Sentence Transformers) is imported. Must run before `import app`.
@@ -812,10 +813,169 @@ st.markdown(
         background: linear-gradient(90deg, #77797D, #E8E8E8) !important;
     }}
 
+    /* ==================================================
+       CUSTOM ALERT COMPONENTS (dark-theme safe)
+       ================================================== */
+
+    .qq-alert {{
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 12px 15px;
+        margin: 10px 0;
+        border-radius: 12px;
+        border: 1px solid;
+        font-size: 14px;
+        line-height: 1.55;
+    }}
+
+    .qq-alert--success {{
+        background: #10261B;
+        border-color: #2E7D4F;
+        color: #D9F5E5;
+    }}
+
+    .qq-alert--info {{
+        background: #141B26;
+        border-color: #3D5A80;
+        color: #D7E3F4;
+    }}
+
+    .qq-alert--warning {{
+        background: #2A2113;
+        border-color: #8A6A2F;
+        color: #F3E3C0;
+    }}
+
+    .qq-alert--error {{
+        background: #2A1518;
+        border-color: #A8454F;
+        color: #F6D9DC;
+    }}
+
+    .qq-alert strong {{
+        color: #FFFFFF;
+    }}
+
+    /* ==================================================
+       QUIZ ANSWER REVIEW CARDS
+       ================================================== */
+
+    .qq-review {{
+        border-radius: 14px;
+        border: 1px solid rgba(220,220,220,0.14);
+        padding: 16px 18px;
+        margin: 14px 0;
+        background: #141517;
+    }}
+
+    .qq-review--correct {{
+        border-color: #2E7D4F;
+        background: linear-gradient(
+            180deg,
+            rgba(46, 125, 79, 0.14),
+            rgba(20, 21, 23, 0.55)
+        );
+    }}
+
+    .qq-review--incorrect {{
+        border-color: #A8454F;
+        background: linear-gradient(
+            180deg,
+            rgba(168, 69, 79, 0.13),
+            rgba(20, 21, 23, 0.55)
+        );
+    }}
+
+    .qq-review-q {{
+        color: #F2F2F0;
+        font-weight: 700;
+        font-size: 15px;
+        line-height: 1.5;
+        margin-bottom: 10px;
+    }}
+
+    .qq-review-status {{
+        font-weight: 700;
+        font-size: 14px;
+        margin: 6px 0;
+    }}
+
+    .qq-review--correct .qq-review-status {{
+        color: #7BD8A5;
+    }}
+
+    .qq-review--incorrect .qq-review-status {{
+        color: #F09096;
+    }}
+
+    .qq-review-line {{
+        font-size: 14px;
+        color: #E4E4E4;
+        margin: 4px 0;
+        line-height: 1.5;
+    }}
+
+    .qq-review-line b,
+    .qq-review-status b {{
+        color: #FFFFFF;
+    }}
+
+    .qq-review-explain {{
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(220, 220, 220, 0.10);
+        color: #C9CBD0;
+        font-size: 13px;
+        line-height: 1.6;
+    }}
+
+    .qq-review-explain b {{
+        color: #E8E8E8;
+    }}
+
+    /* Extra native-control coverage for the dark theme */
+
+    [data-testid="stRadio"] label span,
+    [data-testid="stCheckbox"] label span,
+    [data-testid="stSelectbox"] [data-baseweb="select"] svg,
+    [data-baseweb="popover"] li,
+    [data-baseweb="menu"] li {{
+        color: #E6E6E6 !important;
+    }}
+
+    [data-testid="stDataFrame"],
+    [data-testid="stDataFrame"] > div {{
+        border-radius: 12px !important;
+    }}
+
     </style>
     """,
     unsafe_allow_html=True
 )
+
+
+def _alert(kind, message):
+    """Render a dark-theme-safe alert instead of st.success/info/warning/error."""
+    icons = {
+        "success": "&#10003;",
+        "info": "&#9432;",
+        "warning": "&#9888;",
+        "error": "&#10007;",
+    }
+    st.markdown(
+        '<div class="qq-alert qq-alert--{kind}">'
+        '<span aria-hidden="true">{icon}</span>'
+        '<div>{message}</div>'
+        '</div>'.format(
+            kind=kind,
+            icon=icons.get(kind, ""),
+            message=html.escape(str(message)),
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 # ==================================================
@@ -846,7 +1006,7 @@ with st.sidebar:
 
         if not uploaded_files:
 
-            st.warning("Upload at least one document first.")
+            _alert("warning", "Upload at least one document first.")
 
         else:
 
@@ -890,9 +1050,7 @@ with st.sidebar:
 
                     if not documents:
 
-                        st.error(
-                            "No readable text found in the uploaded files."
-                        )
+                        _alert("error", "No readable text found in the uploaded files.")
 
                         _render_processing_report(file_results)
 
@@ -918,7 +1076,8 @@ with st.sidebar:
                         st.session_state.quiz_submitted = False
                         st.session_state.quiz_answers = {}
 
-                        st.success(
+                        _alert(
+                            "success",
                             f"Successfully processed "
                             f"{len(documents)} pages into "
                             f"{total_chunks} chunks!"
@@ -930,7 +1089,7 @@ with st.sidebar:
 
                 except Exception as e:
 
-                    st.error(f"Processing failed: {e}")
+                    _alert("error", f"Processing failed: {e}")
 
     st.divider()
 
@@ -1029,7 +1188,8 @@ with tab_chat:
 
     if st.session_state.vector_store is None:
 
-        st.info(
+        _alert(
+            "info",
             "📁 Upload and process your documents using the sidebar "
             "to start asking questions."
         )
@@ -1104,7 +1264,7 @@ with tab_chat:
 
                     except Exception as e:
 
-                        st.error(f"Something went wrong: {e}")
+                        _alert("error", f"Something went wrong: {e}")
 
 
 # ==================================================
@@ -1121,7 +1281,7 @@ with tab_quiz:
 
     if st.session_state.vector_store is None:
 
-        st.info("Upload and process documents before generating quizzes.")
+        _alert("info", "Upload and process documents before generating quizzes.")
 
     else:
 
@@ -1150,7 +1310,7 @@ with tab_quiz:
 
                 if not topic.strip():
 
-                    st.warning("Please enter a topic.")
+                    _alert("warning", "Please enter a topic.")
 
                 else:
 
@@ -1167,7 +1327,8 @@ with tab_quiz:
 
                             if not questions:
 
-                                st.warning(
+                                _alert(
+                                    "warning",
                                     "Not enough relevant information. "
                                     "Try another topic."
                                 )
@@ -1184,7 +1345,7 @@ with tab_quiz:
 
                         except Exception as e:
 
-                            st.error(f"Quiz generation failed: {e}")
+                            _alert("error", f"Quiz generation failed: {e}")
 
         if st.session_state.quiz_questions:
 
@@ -1259,11 +1420,11 @@ with tab_quiz:
                 st.progress(percentage / 100)
 
                 if percentage >= 80:
-                    st.success("Excellent work! 🎉")
+                    _alert("success", "Excellent work! 🎉")
                 elif percentage >= 50:
-                    st.info("Good effort! Keep practising.")
+                    _alert("info", "Good effort! Keep practising.")
                 else:
-                    st.warning("Keep learning. You'll improve!")
+                    _alert("warning", "Keep learning. You'll improve!")
 
                 st.divider()
                 st.markdown("### Answer Review")
@@ -1272,33 +1433,46 @@ with tab_quiz:
 
                     selected = st.session_state.quiz_answers[i]
                     correct = question["answer"]
+                    is_correct = selected == correct
 
-                    with st.container(border=True):
+                    q_text = html.escape(str(question["question"]))
+                    sel_letter = html.escape(str(selected))
+                    sel_text = html.escape(str(question["options"][selected]))
+                    cor_letter = html.escape(str(correct))
+                    cor_text = html.escape(str(question["options"][correct]))
+                    explain_text = html.escape(str(question["explanation"]))
 
-                        st.markdown(
-                            f"**Q{i + 1}. {question['question']}**"
+                    if is_correct:
+                        card_class = "qq-review qq-review--correct"
+                        status_html = (
+                            '<div class="qq-review-status">'
+                            "&#10003; Correct — your answer: "
+                            f"<b>{sel_letter}</b> — {sel_text}"
+                            "</div>"
+                        )
+                    else:
+                        card_class = "qq-review qq-review--incorrect"
+                        status_html = (
+                            '<div class="qq-review-status">'
+                            "&#10007; Incorrect — your answer: "
+                            f"<b>{sel_letter}</b> — {sel_text}"
+                            "</div>"
+                            '<div class="qq-review-line">'
+                            "Correct answer: "
+                            f"<b>{cor_letter}</b> — {cor_text}"
+                            "</div>"
                         )
 
-                        if selected == correct:
-
-                            st.success(
-                                f"Correct! Your answer: {selected}"
-                            )
-
-                        else:
-
-                            st.error(
-                                f"Incorrect. Your answer: {selected}"
-                            )
-
-                            st.info(
-                                f"Correct answer: {correct}. "
-                                f"{question['options'][correct]}"
-                            )
-
-                        st.caption(
-                            f"Explanation: {question['explanation']}"
-                        )
+                    st.markdown(
+                        f'<div class="{card_class}">'
+                        f'<div class="qq-review-q">Q{i + 1}. {q_text}</div>'
+                        f"{status_html}"
+                        '<div class="qq-review-explain">'
+                        f"<b>Explanation:</b> {explain_text}"
+                        "</div>"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
 
                 if st.button("↻ Generate New Quiz", width="stretch"):
 
@@ -1508,7 +1682,8 @@ with tab_analytics:
 
         else:
 
-            st.success(
+            _alert(
+                "success",
                 "No weak topics identified yet. "
                 "Keep attempting quizzes to build your learning history."
             )
@@ -1589,7 +1764,8 @@ with tab_analytics:
 
     else:
 
-        st.info(
+        _alert(
+            "info",
             "Your analytics will appear here after your first quiz attempt."
         )
 
