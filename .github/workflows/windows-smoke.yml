@@ -1,0 +1,51 @@
+name: Windows Smoke Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pre-seed .env with a dummy key (skips interactive prompt)
+        shell: pwsh
+        run: |
+          "GROQ_API_KEY=ci-dummy-key-not-real" | Out-File -Encoding ascii .env
+
+      - name: Run run_windows.bat end-to-end
+        shell: pwsh
+        run: |
+          $log = "$env:TEMP\qq_launcher.log"
+          $p = Start-Process -FilePath "cmd.exe" `
+            -ArgumentList "/c run_windows.bat > `"$log`" 2>&1" `
+            -WorkingDirectory $PWD -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 180; $i++) {
+            try {
+              $r = Invoke-WebRequest "http://localhost:8501" -UseBasicParsing -TimeoutSec 5
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { Start-Sleep -Seconds 5 }
+          }
+          if (-not $ok) {
+            Write-Host "=== launcher log ==="
+            Get-Content $log -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Write-Host "Streamlit responded HTTP 200"
+          Start-Sleep -Seconds 5
+          Write-Host "=== launcher log (tail) ==="
+          Get-Content $log -Tail 30
+          # App must still be alive (no Keras/tf_keras crash)
+          if ($p.HasExited) { Write-Host "Launcher process exited early"; exit 1 }
+
+      - name: Verify imports inside project venv
+        shell: pwsh
+        run: |
+          $env:USE_TF = "0"; $env:USE_TORCH = "1"
+          .\.venv\Scripts\python.exe -c "import sys; print(sys.executable); import sentence_transformers, transformers, app; print('imports OK:', sentence_transformers.__version__, transformers.__version__)"
